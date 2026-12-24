@@ -51,57 +51,42 @@ jobs:
             echo "CONTAINER $service: status=$status restarts=$restarts"
           done
           if ! $SUDO sh -c "$COMPOSE exec -T migration-ops python3 -" <<'PY'
-          import json, os, sqlite3, time
+          import json, re, os, time, sqlite3
           from pathlib import Path
-          now=time.time()
-          def age(value):
-              try: return max(0, int(now-float(value))) if value is not None else None
-              except (TypeError,ValueError): return None
-          def safe(value):
-              return str(value)[:80] if value is not None else None
-          try:
-              state=json.loads(Path('/ops/console.json').read_text())
-              op=state.get('operation') or {}
-              print('COORDINATOR',json.dumps({
-                  'id':safe(op.get('id')),'status':safe(op.get('status')),
-                  'service':safe(op.get('current_service')),
-                  'phase':safe(op.get('phase')),
-                  'updated_age_s':age(op.get('updated_at')),
-                  'started_age_s':age(op.get('started_at')),
-                  'run_id':safe(op.get('current_run_id')),
-                  'cancel_requested':bool(op.get('cancel_requested'))
-              }))
-          except Exception as e:
-              print('COORDINATOR_ERROR',type(e).__name__)
-              op={}
-          current=op.get('current_run_id')
-          try:
-              path=Path(os.environ.get('MIGRATION_DATA_PATH','/data'))/'migration.sqlite'
-              con=sqlite3.connect('file:'+str(path)+'?mode=ro',uri=True,timeout=3)
-              con.row_factory=sqlite3.Row
-              if current is None:
-                  row=con.execute("SELECT id,service,mode,status,progress_phase,heartbeat_at,processed_count,created_at,started_at FROM migration_runs ORDER BY id DESC LIMIT 1").fetchone()
-              else:
-                  row=con.execute("SELECT id,service,mode,status,progress_phase,heartbeat_at,processed_count,created_at,started_at FROM migration_runs WHERE id=?", (current,)).fetchone()
-              if row:
-                  print('WORKER_RUN',json.dumps({
-                      'id':row['id'],'service':row['service'],'mode':row['mode'],
-                      'status':row['status'],'phase':row['progress_phase'],
-                      'heartbeat_age_s':age(row['heartbeat_at']),
-                      'started_age_s':age(row['started_at']),
-                      'processed_count':row['processed_count']
-                  }))
-                  cols=[r[1] for r in con.execute('PRAGMA table_info(migration_table_progress)')]
-                  if 'migration_run_id' in cols and 'processed_count' in cols:
-                      aggregate=con.execute('SELECT count(*),sum(processed_count) FROM migration_table_progress WHERE migration_run_id=?',(row['id'],)).fetchone()
-                      print('TABLE_PROGRESS',json.dumps({'tables':aggregate[0],'processed_sum':aggregate[1]}))
-                      if 'updated_at' in cols:
-                          recent=con.execute('SELECT max(updated_at) FROM migration_table_progress WHERE migration_run_id=?',(row['id'],)).fetchone()
-                          print('TABLE_LAST_UPDATE',json.dumps({'updated_at':safe(recent[0])}))
-              else: print('WORKER_RUN not_found')
-              con.close()
-          except Exception as e:
-              print('WORKER_RUN_ERROR',type(e).__name__)
+          def read(path):
+              if path.is_file() and path.stat().st_size < 16000000:
+                  return json.loads(path.read_text())
+              return {}
+          def only(v):
+              return v if (isinstance(v,(int,float)) or re.fullmatch('[a-zA-Z0-9_-]{1,80}',str(v))) else None
+          def emit(kind,record,fields):
+              print('PROBE431',kind,json.dumps({k:only(record.get(k)) for k in fields.split() if record.get(k) is not None}))
+          base=Path('/ops/control-reports/1798104683802509')
+          op=read(base/'operation.json')
+          live=read(Path('/ops/console.json')).get('operation') or {}
+          fields='id started_at updated_at status scope phase current_service current_run_id data_outcome'
+          emit('live',live,fields)
+          emit('operation',op,fields)
+          emit('schedule',{k:os.getenv(k,'false')=='true' for k in ('MIGRATION_DAILY_ENABLED','MIGRATION_DAILY_WRITE_APPROVED')},'MIGRATION_DAILY_ENABLED MIGRATION_DAILY_WRITE_APPROVED')
+          emit('ledger',read(Path('/ops/control-daily.json')),'date operation_id status')
+          for result in op.get('service_results',[]):
+              emit('service',result,'service status code stage')
+          for run in op.get('runs',[]):
+              emit('run',run,'service id mode status error_count warning_count processed_count')
+          for file in sorted((base/'runs').glob('*.json'))[-24:]:
+              record=read(file)
+              for row in (record.get('root_cause_groups') or [])[:12]:
+                  emit('group',dict(row,run_id=record.get('run_id') or (record.get('run') or {}).get('id')),'run_id code severity table count')
+          with sqlite3.connect('file:/data/migration.sqlite?mode=ro',uri=True,timeout=2) as db:
+              db.row_factory=sqlite3.Row
+              db.execute('PRAGMA query_only=ON')
+              for row in db.execute("SELECT id,service,mode,status,progress_phase,processed_count FROM migration_runs ORDER BY id DESC LIMIT 6"):
+                  emit('recent',dict(row),'id service mode status progress_phase processed_count')
+              if db.execute("SELECT 1 FROM sqlite_master WHERE name='migration_conflicts'").fetchone():
+                  for run in op.get('runs',[]):
+                      if not str(run.get('id')).isdecimal(): continue
+                      for row in db.execute("SELECT code,count(*) AS total FROM migration_conflicts WHERE migration_run_id=? GROUP BY code ORDER BY total DESC LIMIT 10",(run['id'],)):
+                          emit('conflict',dict(row,run_id=run['id']),'run_id code total')
           PY
           then
             echo "PROBE_ERROR: coordinator inspection was not executed"
