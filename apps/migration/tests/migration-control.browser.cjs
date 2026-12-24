@@ -35,14 +35,14 @@ if(embedded)assert.equal(await page.locator('.migration-embedded').count(),1,'ac
 assert.equal(await page.getByRole('button',{name:'Остановить перенос: Все сервисы'}).count(),1);
 assert.equal(await page.getByRole('button',{name:'Открыть пульт переноса'}).count(),0,'redundant console link removed from control header');
 const toolbar=await page.evaluate(()=>{
-  const header=document.querySelector('.mctrl-operation-bar').getBoundingClientRect();
-  const picker=document.querySelector('.mctrl-operation-picker .ui-search-select').getBoundingClientRect();
+  const header=document.querySelector('.irlix-app-topbar').getBoundingClientRect();
+  const picker=document.querySelector('.irlix-app-topbar__actions .mctrl-operation-picker .ui-search-select').getBoundingClientRect();
   const table=document.querySelector('.mctrl-tree-scroll').getBoundingClientRect();
   return {pickerWidth:picker.width,tableGap:table.top-header.bottom,actions:!!document.querySelector('.mctrl-tree-root .mctrl-tree-row-actions')};
 });
 assert.ok(toolbar.actions,'all operation controls are inside a single actions column');
 assert.ok(toolbar.pickerWidth<=290,'history picker remains compact');
-assert.ok(toolbar.tableGap>=0&&toolbar.tableGap<90,'compact toolbar has no wasted vertical space');
+assert.ok(Math.abs(toolbar.tableGap)<=2,'compact toolbar has no wasted vertical space');
 assert.equal(await page.locator('.mctrl-tree-root').count(),1,'one operation root');
 assert.equal(await page.locator('.mctrl-tree-service').count(),1,'service row below root');
 assert.equal(await page.locator('.mctrl-tree-service .mctrl-service-indicator').count(),0,'service no longer has standalone spinner or ring');
@@ -171,7 +171,37 @@ brokenReport=true;
 await page.reload();
 await page.getByText(/Диагностический отчёт недоступен/).waitFor();
 assert.equal(await page.getByRole('button',{name:/^Настройки подключения:/}).count(),4,'service connection gears remain visible on HTTP 500');
+const stageButton=page.locator('.irlix-app-topbar__actions .mctrl-operation-details');
+assert.match(await stageButton.innerText(),/Клиенты · Проверка переноса/);
+await stageButton.click();
 assert.ok((await page.getByTestId('migration-blocker').innerText()).includes('Активен перенос #100'),'disabled start explains actual active operation');
+await page.getByRole('button',{name:'Закрыть',exact:true}).last().click();
+for(const width of [1440,390]){
+ await page.setViewportSize({width,height:900});
+ const positions=await page.locator('.mctrl-tree-scroll').evaluate(async area=>{
+  await document.fonts.ready;
+  const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+  await frame();
+  const rect=selector=>area.querySelector(selector).getBoundingClientRect();
+  const read=()=>[rect('thead th').bottom,rect('.mctrl-tree-root').top,rect('.mctrl-tree-snapshot-row').bottom,rect('.mctrl-tree-service').top];
+  // Constrain the viewport so four synthetic services always overflow.
+  area.style.maxHeight=(rect('.mctrl-tree-snapshot-row').bottom-area.getBoundingClientRect().top+90)+'px';
+  await frame();
+  await frame();
+  const before=read();
+  area.scrollTop=110;
+  await frame();
+  const after=read();
+  area.scrollTop=0;
+  area.style.removeProperty('max-height');
+  return {before,after};
+ });
+ const {before,after}=positions;
+ assert.ok(before[3]-after[3]>60,'service rows scroll at width '+width);
+ assert.ok(Math.abs(after[0]-after[1])<2,'summary sits flush below column headings');
+ for(let i=0;i<3;i++)assert.ok(Math.abs(before[i]-after[i])<2,'header, operation and checkpoint stay pinned at width '+width);
+}
+await page.setViewportSize({width:1440,height:1000});
 await page.getByRole('button',{name:'Настройки подключения: Таймшиты'}).click();
 await page.getByText('Настройки импорта · Таймшиты',{exact:true}).waitFor();
 await page.getByRole('button',{name:'Закрыть',exact:true}).last().click();

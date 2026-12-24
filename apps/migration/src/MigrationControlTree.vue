@@ -48,7 +48,23 @@ async function showEmployment(item){
 const hiddenRows=computed(()=>hiddenPanel.value?hiddenEntities(rawTree.value,hidden.value,hiddenPanel.value):[]);
 const hiddenPanelTitle=computed(()=>hiddenPanel.value
  ?'Скрытые строки · '+(serviceTitles[hiddenPanel.value]||hiddenPanel.value):'Скрытые строки');
-onMounted(()=>{hidden.value=readHidden(window.localStorage);});
+// Header wrapping varies with the viewport, zoom and font size. Keep the
+// summary immediately below it and focused service controls clear of both.
+const scrollArea=ref(null);
+const columnHead=ref(null);
+const summary=ref(null);
+let pinnedRows;
+onMounted(()=>{
+ hidden.value=readHidden(window.localStorage);
+ pinnedRows=new ResizeObserver(()=>{
+  const height=columnHead.value.getBoundingClientRect().height;
+  scrollArea.value.style.setProperty('--mctrl-head-height',height+'px');
+  scrollArea.value.style.scrollPaddingTop=(height+summary.value.getBoundingClientRect().height)+'px';
+ });
+ pinnedRows.observe(columnHead.value);
+ pinnedRows.observe(summary.value);
+});
+onBeforeUnmount(()=>pinnedRows?.disconnect());
 function setHidden(service,tableName,hide){
  hidden.value=updateHidden(hidden.value,service,tableName,hide);
  saveHidden(window.localStorage,hidden.value);
@@ -116,16 +132,16 @@ const proof=node=>node.evidence_status==='full'?'Доказательства п
 
 <template>
 <section class="mctrl-tree" aria-label="Таблица переноса">
- <div class="mctrl-tree-scroll" role="region" aria-label="Результаты переноса по сервисам и сущностям" tabindex="0">
+ <div ref="scrollArea" class="mctrl-tree-scroll" role="region" aria-label="Результаты переноса по сервисам и сущностям" tabindex="0">
   <table class="irlix-data-table mctrl-tree-table">
    <colgroup><col class="mctrl-tree-col-name"/><col class="mctrl-tree-col-progress"/><col class="mctrl-tree-col-errors"/><col class="mctrl-tree-col-extra"/><col class="mctrl-tree-col-action"/></colgroup>
-   <thead><tr>
+   <thead ref="columnHead"><tr>
     <th scope="col">Перенос / сервис / сущность</th>
     <th scope="col">Обработано / всего</th>
     <th scope="col">Ошибки / предупреждения</th>
     <th scope="col">Дополнительно</th><th scope="col">Действия</th>
    </tr></thead>
-   <tbody>
+   <tbody ref="summary" class="mctrl-tree-summary">
     <tr class="mctrl-tree-root">
      <th scope="row" class="mctrl-tree-label">
       <div class="mctrl-tree-node mctrl-tree-node--root">
@@ -176,6 +192,8 @@ const proof=node=>node.evidence_status==='full'?'Доказательства п
       </div>
      </td>
     </tr>
+   </tbody>
+   <tbody>
     <template v-if="true">
      <template v-for="svc in tree.services" :key="svc.service">
       <tr class="mctrl-tree-service">

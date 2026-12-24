@@ -237,7 +237,12 @@ async function copy(scope='all'){
   }catch{drawer.value='copy';}
 }
 
-onMounted(refresh);
+// Both hosts render the actions slot before the workspace is mounted.
+const toolbarHost=ref(null);
+onMounted(()=>{
+  toolbarHost.value=document.getElementById('migration-operation-tools');
+  refresh();
+});
 onBeforeUnmount(()=>{
   stopped=true;
   reportSequence++;
@@ -249,14 +254,22 @@ onBeforeUnmount(()=>{
 
 <template>
 <main class="mctrl" aria-label="Контроль переноса">
-  <div class="mctrl-operation-bar" aria-label="Выбор операции">
+  <Teleport :to="toolbarHost" v-if="toolbarHost">
+   <div class="mctrl-operation-bar" role="group" aria-label="Выбор операции">
+    <UiButton v-if="blockedReason" type="button" variant="ghost" class="mctrl-operation-details"
+      :title="'Новый перенос недоступен: '+blockedReason" aria-haspopup="dialog" @click="drawer='status'">
+      <span v-if="operation&&isActive(operation)" aria-live="polite">{{serviceTitles[operation.current_service]||text(operation.current_service)}} · {{stageTitles[operation.phase]||text(operation.phase)}}</span>
+      <span v-else>Запуск недоступен</span>
+      <UiIcon name="info"/>
+    </UiButton>
     <label class="mctrl-operation-picker">
       <span>Операция</span>
       <UiSearchSelect v-model="historyId" :options="historyOptions" :clearable="false" :teleport="true" aria-label="История операций"/>
     </label>
     <span class="mctrl-loader-slot"><UiLoader v-show="loading||offline||waiting" class="mctrl-connection-loader" size="small"
       :label="offline?'Ожидаем восстановления Migration API… Повторяем проверку автоматически.':loading?'Загружаем состояние переноса…':'Ожидаем ответ Migration API…'"/></span>
-  </div>
+   </div>
+  </Teleport>
   <div v-if="offline||error||reportError||notice" class="mctrl-status-toast"
     :role="offline||error||reportError?'alert':'status'">
     <span v-if="offline">Нет связи с Migration. Показан последний подтверждённый ответ; актуальный статус неизвестен. {{error}}</span>
@@ -266,22 +279,6 @@ onBeforeUnmount(()=>{
     <UiButton v-if="offline" variant="ghost" compact @click="refresh">Повторить</UiButton>
     <UiButton v-else-if="reportError" variant="ghost" compact @click="loadReport(true)">Повторить отчёт</UiButton>
   </div>
-
-  <p v-if="blockedReason" role="status" class="mctrl-blocked-reason mctrl-desktop-only-status" data-testid="migration-blocker">
-    Новый перенос недоступен: {{blockedReason}}
-  </p>
-  <p v-if="operation&&isActive(operation)" role="status" aria-live="polite" class="mctrl-active-state mctrl-desktop-only-status">
-    Выполняется: {{serviceTitles[operation.current_service]||text(operation.current_service)}} · {{stageTitles[operation.phase]||text(operation.phase)}}
-  </p>
-  <details v-if="blockedReason||(operation&&isActive(operation))" class="mctrl-operation-details">
-    <summary>Состояние переноса <span v-if="operation&&isActive(operation)">· {{serviceTitles[operation.current_service]||text(operation.current_service)}}</span></summary>
-    <p v-if="blockedReason" role="status" class="mctrl-blocked-reason">
-      Новый перенос недоступен: {{blockedReason}}
-    </p>
-    <p v-if="operation&&isActive(operation)" role="status" aria-live="polite" class="mctrl-active-state">
-      Выполняется: {{serviceTitles[operation.current_service]||text(operation.current_service)}} · {{stageTitles[operation.phase]||text(operation.phase)}}
-    </p>
-  </details>
 
   <p v-if="!operation&&!loading&&!offline">Перенос ещё не запускался. Настройте подключения и начните новый перенос.</p>
   <section v-if="!operation&&!loading&&!offline" class="mctrl-setup-table">
@@ -317,7 +314,14 @@ onBeforeUnmount(()=>{
     @settings="configureService" @backups="scope=>openBackups(scope,'')"
     @start="beginTransfer" @stop="requestStop" @report="reportFor" @reset="openDisposableReset"/>
   <MigrationAdministration :auth="auth" :view="adminView" :service="adminService" :backup-scope="backupScope" :backup-action-request="backupAction" :busy="busy" @close="adminView=''" @changed="refresh"/>
-  <UiDrawer :open="!!drawer" :title="drawer==='start'?(launchContext==='retry'?'Запуск переноса сервиса':'Новый перенос'):drawer==='cancel'?'Остановка переноса':drawer==='reset'?'Очистка перед повторным переносом':'Текст отчёта'" @close="drawer=''">
+  <UiDrawer :open="!!drawer" :title="drawer==='status'?'Состояние переноса':drawer==='start'?(launchContext==='retry'?'Запуск переноса сервиса':'Новый перенос'):drawer==='cancel'?'Остановка переноса':drawer==='reset'?'Очистка перед повторным переносом':'Текст отчёта'" @close="drawer=''">
+    <div v-if="drawer==='status'" role="status">
+      <p v-if="operation&&isActive(operation)" class="mctrl-active-state">
+        Выполняется: {{serviceTitles[operation.current_service]||text(operation.current_service)}} · {{stageTitles[operation.phase]||text(operation.phase)}}
+      </p>
+      <p v-if="blockedReason" class="mctrl-blocked-reason" data-testid="migration-blocker">Новый перенос недоступен: {{blockedReason}}</p>
+      <p v-else>Ограничений на запуск нет.</p>
+    </div>
     <form v-if="drawer==='start'" class="mctrl-form" @submit.prevent="start">
       <strong v-if="launchContext==='retry'">{{serviceTitles[launchScope]||launchScope}}</strong>
       <p v-if="launchContext==='retry'">Будет запущен новый перенос только этого сервиса. Новая точка отката не создаётся. Требуется предварительно созданная вручную совместимая точка. Ранее записанные данные сохраняются, автоматического отката нет; история операции #{{launchSourceId}} не изменится.</p>
