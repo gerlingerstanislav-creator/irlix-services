@@ -1,0 +1,21 @@
+name: Sync issue status
+on:
+  push:
+    branches: [chore/851-issue-status]
+    paths: [.github/workflows/issue-status.yml]
+permissions:
+  issues: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify native issue status on the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          issue="repos/$GITHUB_REPOSITORY/issues/851"
+          gh api "$issue" --jq 'select(.state == "open" and (.labels | any(.name == "stage:in-progress"))) | .number' | grep -x 851
+          gh api --method PATCH "$issue" -f status="In progress" --jq '.status.name'
+          gh api "$issue" --jq '.status.name' | grep -Fx 'In progress'
