@@ -51,57 +51,50 @@ jobs:
             echo "CONTAINER $service: status=$status restarts=$restarts"
           done
           if ! $SUDO sh -c "$COMPOSE exec -T migration-ops python3 -" <<'PY'
-          import json, os, sqlite3, time
+          import json
           from pathlib import Path
-          now=time.time()
-          def age(value):
-              try: return max(0, int(now-float(value))) if value is not None else None
-              except (TypeError,ValueError): return None
-          def safe(value):
-              return str(value)[:80] if value is not None else None
-          try:
-              state=json.loads(Path('/ops/console.json').read_text())
-              op=state.get('operation') or {}
-              print('COORDINATOR',json.dumps({
-                  'id':safe(op.get('id')),'status':safe(op.get('status')),
-                  'service':safe(op.get('current_service')),
-                  'phase':safe(op.get('phase')),
-                  'updated_age_s':age(op.get('updated_at')),
-                  'started_age_s':age(op.get('started_at')),
-                  'run_id':safe(op.get('current_run_id')),
-                  'cancel_requested':bool(op.get('cancel_requested'))
-              }))
-          except Exception as e:
-              print('COORDINATOR_ERROR',type(e).__name__)
-              op={}
-          current=op.get('current_run_id')
-          try:
-              path=Path(os.environ.get('MIGRATION_DATA_PATH','/data'))/'migration.sqlite'
-              con=sqlite3.connect('file:'+str(path)+'?mode=ro',uri=True,timeout=3)
-              con.row_factory=sqlite3.Row
-              if current is None:
-                  row=con.execute("SELECT id,service,mode,status,progress_phase,heartbeat_at,processed_count,created_at,started_at FROM migration_runs ORDER BY id DESC LIMIT 1").fetchone()
-              else:
-                  row=con.execute("SELECT id,service,mode,status,progress_phase,heartbeat_at,processed_count,created_at,started_at FROM migration_runs WHERE id=?", (current,)).fetchone()
-              if row:
-                  print('WORKER_RUN',json.dumps({
-                      'id':row['id'],'service':row['service'],'mode':row['mode'],
-                      'status':row['status'],'phase':row['progress_phase'],
-                      'heartbeat_age_s':age(row['heartbeat_at']),
-                      'started_age_s':age(row['started_at']),
-                      'processed_count':row['processed_count']
-                  }))
-                  cols=[r[1] for r in con.execute('PRAGMA table_info(migration_table_progress)')]
-                  if 'migration_run_id' in cols and 'processed_count' in cols:
-                      aggregate=con.execute('SELECT count(*),sum(processed_count) FROM migration_table_progress WHERE migration_run_id=?',(row['id'],)).fetchone()
-                      print('TABLE_PROGRESS',json.dumps({'tables':aggregate[0],'processed_sum':aggregate[1]}))
-                      if 'updated_at' in cols:
-                          recent=con.execute('SELECT max(updated_at) FROM migration_table_progress WHERE migration_run_id=?',(row['id'],)).fetchone()
-                          print('TABLE_LAST_UPDATE',json.dumps({'updated_at':safe(recent[0])}))
-              else: print('WORKER_RUN not_found')
-              con.close()
-          except Exception as e:
-              print('WORKER_RUN_ERROR',type(e).__name__)
+          def read(p):
+              return json.loads(p.read_text()) if p.is_file() else {}
+          def flag(value,allowed):
+              return value if value in allowed.split() else 'unknown'
+          def count(value):
+              return value if type(value) is int else None
+          def emit(kind,**kw):
+              print('COVER431',kind,json.dumps(kw))
+          def table_name(v):
+              return flag(v,'departments employees employments employee_roles users subcontracts comments salary salaries salary_history activity_log migrations failed_jobs jobs sessions password_resets personal_access_tokens password_reset_tokens oauth_access_tokens permissions roles model_has_roles model_has_permissions role_has_permissions employee_user employee_comments job_batches cache cache_locks employee_statuses employee_status_history employment_periods')
+          root=Path('/ops/control-reports')
+          wanted='1798104683802509'
+          latest=read(Path('/ops/console.json')).get('operation') or {}
+          current=str(latest.get('id'))
+          for key in dict.fromkeys([wanted,current]):
+              if not key.isdecimal() or len(key)>20: continue
+              path=root/key
+              op=read(path/'operation.json')
+              if not op and key==current: op=latest
+              emit('op',id=key,latest=key==current,status=flag(op.get('status'),'running queued partial failed completed cancelled'),cancelled=bool(op.get('cancel_requested')))
+              for result in op.get('service_results',[]):
+                  emit('service',name=flag(result.get('service'),'employees vacations clients timesheets'),status=flag(result.get('status'),'completed partial failed skipped cancelled'))
+              for run in op.get('runs',[]):
+                  if run.get('mode')!='migrate' or not str(run.get('id')).isdecimal(): continue
+                  stage=next((p for p in (path/'runs').glob('*-'+str(run['id'])+'.json')),None)
+                  if not stage: continue
+                  r=read(stage)
+                  inv=r.get('inventory') or {}
+                  tables=inv.get('tables') or []
+                  emit('run',id=count(run['id']),partial=run.get('coverage_status')=='partial',complete=bool(inv.get('complete')),tables=len(tables))
+                  for t in tables[:80]:
+                      bad=sum(bool(c.get('unavailable_reason')) for c in t.get('columns',[]))
+                      if bad or t.get('unavailable_reason') or not t.get('readable',True):
+                          emit('unavailable',table=table_name(t.get('name')),readable=bool(t.get('readable')),unknown=count(t.get('total')) is None,columns=bad)
+                  for t in r.get('tables',[])[:100]:
+                      outcomes=t.get('source_outcomes') or {}
+                      remain={k:count(outcomes.get(k)) for k in ('metadata_only','deferred','failed_unique','unprocessed') if outcomes.get(k) not in (None,0)}
+                      name=table_name(t.get('table_name'))
+                      if remain or run.get('service')=='employees':
+                          emit('table',name=name,expect=flag((t.get('expectation') or {}).get('status'),'expected excluded undocumented'),touched=bool(t.get('processed_count')),unknown=count(t.get('total')) is None,remaining=remain)
+                  for grp in (r.get('root_cause_groups') or [])[:15]:
+                      emit('warning',code=flag(grp.get('code'),'TARGET_RELATION_DIFFERS LEGACY_DATE_PLACEHOLDER'),field=flag(grp.get('field'),'start_date end_date birthdate birth_date hired_at dismissed_at head_id manager_id hr_id parent_id'),count=count(grp.get('count')))
           PY
           then
             echo "PROBE_ERROR: coordinator inspection was not executed"
