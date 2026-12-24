@@ -1,0 +1,50 @@
+name: Sync issue status
+on:
+  issues:
+    types: [opened, reopened, labeled]
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-status-${{ github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event.action != 'labeled' || startsWith(github.event.label.name, 'stage:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Match native board status to the current stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Read current labels instead of replaying a potentially stale event.
+          # Closed issues keep GitHub's status derived from their closing reason.
+          sync_issue() {
+            local number="$1" endpoint snapshot stage target current
+            [[ "$number" =~ ^[0-9]+$ ]] || return 1
+            endpoint="repos/$GITHUB_REPOSITORY/issues/$number"
+            snapshot=$(gh api "$endpoint")
+            jq -e '.state == "open" and (has("pull_request") | not)' <<< "$snapshot" >/dev/null || return 0
+            stage=$(jq -r '[.labels[].name | select(startswith("stage:"))] | if length <= 1 then .[0] // "" else error("Multiple stages") end' <<< "$snapshot")
+            case "$stage" in
+              stage:idea)        target=Draft ;;
+              stage:backlog|stage:blocked) target=Backlog ;;
+              stage:todo)        target=Todo ;;
+              stage:in-progress) target="In progress" ;;
+              stage:review)      target="In review" ;;
+              "") return 0 ;;
+              *) echo "::error::Unknown stage on #$number"; return 1 ;;
+            esac
+            current=$(jq -r '.status.name // ""' <<< "$snapshot")
+            if [[ "$current" != "$target" ]]; then
+              gh api --method PATCH "$endpoint" -f status="$target" --silent
+              gh api "$endpoint" --jq '.status.name' | grep -Fxq "$target"
+            fi
+            echo "#$number → $target"
+          }
+          sync_issue "$ISSUE_NUMBER"
