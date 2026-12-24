@@ -264,7 +264,9 @@ test('mobile migration interface retains report completeness but omits table col
  assert.match(tree,/colspan="5"/);
  assert.match(tree,/report\?\.coverage\?\.semantic_complete/);
  assert.match(view,/mctrl-operation-details/);
- assert.match(css,/\.mctrl-operation-details:not\(\[open\]\)/);
+ assert.match(view,/<Teleport :to="toolbarHost"/);
+ assert.match(tree,/<tbody ref="summary" class="mctrl-tree-summary">/);
+ assert.match(css,/\.mctrl-tree-summary\{position:sticky/);
  assert.match(css,/100dvh/);
 });
 

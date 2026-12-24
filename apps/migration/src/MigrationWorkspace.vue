@@ -9,6 +9,7 @@ defineProps({auth:{type:Object,required:true}});
     :platform-admin="true" :platform-access="()=>auth.fetch('/api/employees/access/me',{headers:{Accept:'application/json'}})"
     :items="migrationNavigation" section="control"
     :breadcrumbs="[{label:'Контроль переноса'}]" @logout="auth.logout()">
+    <template #actions><div id="migration-operation-tools"></div></template>
     <div class="migration-workspace"><MigrationControl :auth="auth"/></div>
   </UiAppShell>
 </template>
