@@ -42,7 +42,11 @@ const toolbar=await page.evaluate(()=>{
 });
 assert.ok(toolbar.actions,'all operation controls are inside a single actions column');
 assert.ok(toolbar.pickerWidth<=290,'history picker remains compact');
-assert.ok(Math.abs(toolbar.tableGap)<=2,'compact toolbar has no wasted vertical space');
+assert.ok(Math.abs(toolbar.tableGap)<=2,'gap below toolbar: '+toolbar.tableGap+'px');
+if(process.env.QA_BROWSER_REPORT){
+ const name=embedded?'system':'standalone';
+ await page.screenshot({path:process.env.QA_BROWSER_REPORT+'/migration-'+name+'-overview.png'});
+}
 assert.equal(await page.locator('.mctrl-tree-root').count(),1,'one operation root');
 assert.equal(await page.locator('.mctrl-tree-service').count(),1,'service row below root');
 assert.equal(await page.locator('.mctrl-tree-service .mctrl-service-indicator').count(),0,'service no longer has standalone spinner or ring');
@@ -198,7 +202,7 @@ for(const width of [1440,390]){
  });
  const {before,after}=positions;
  assert.ok(before[3]-after[3]>60,'service rows scroll at width '+width);
- assert.ok(Math.abs(after[0]-after[1])<2,'summary sits flush below column headings');
+ assert.ok(Math.abs(after[0]-after[1])<2,'summary sits flush below column headings '+JSON.stringify(positions));
  for(let i=0;i<3;i++)assert.ok(Math.abs(before[i]-after[i])<2,'header, operation and checkpoint stay pinned at width '+width);
 }
 await page.setViewportSize({width:1440,height:1000});
