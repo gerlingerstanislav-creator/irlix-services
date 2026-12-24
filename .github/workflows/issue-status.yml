@@ -1,8 +1,7 @@
 name: Sync issue status
 on:
-  push:
-    branches: [chore/851-issue-status]
-    paths: [.github/workflows/issue-status.yml]
+  issues:
+    types: [opened, reopened, labeled]
 permissions:
   issues: write
 
@@ -48,6 +47,4 @@ jobs:
             fi
             echo "#$number → $target"
           }
-          for number in 858 857 856 855 854 853 852 851 850 849 848 753 523 447 446 445 444 438 437 436 434 433 432 431 429 410 408 406 405 403 402 398 391 390 378 377 376 372 368 366 365 288 287 284 280 279 278 277 276 275 274 273; do
-            sync_issue "$number"
-          done
+          sync_issue "$ISSUE_NUMBER"
